@@ -50,6 +50,17 @@ export type FirebaseTask = {
   date: string;
 };
 
+export type ModuleRecord = {
+  module: "Agenda" | "Finanças" | "Estudos" | "Leitura" | "Caderno";
+  title: string;
+  description?: string;
+  amount?: number;
+  date?: string;
+  status?: string;
+};
+
+export type FirebaseModuleRecord = ModuleRecord & { id: string };
+
 export function observeAuth(callback: (user: User | null) => void) {
   return onAuthStateChanged(auth, callback);
 }
@@ -91,4 +102,19 @@ export async function updateTask(uid: string, taskId: string, data: Partial<Omit
 
 export async function removeTask(uid: string, taskId: string) {
   return deleteDoc(doc(db, "users", uid, "tasks", taskId));
+}
+
+export async function createModuleRecord(uid: string, record: ModuleRecord) {
+  return addDoc(collection(db, "users", uid, "records"), {
+    ...record,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export function observeModuleRecords(uid: string, callback: (records: FirebaseModuleRecord[]) => void, onError?: (error: Error) => void): Unsubscribe {
+  const recordsQuery = query(collection(db, "users", uid, "records"), orderBy("createdAt", "asc"));
+  return onSnapshot(recordsQuery, snapshot => {
+    callback(snapshot.docs.map(item => ({ id: item.id, ...(item.data() as ModuleRecord) })));
+  }, error => onError?.(error));
 }
