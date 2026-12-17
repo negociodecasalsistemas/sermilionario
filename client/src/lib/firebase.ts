@@ -24,6 +24,7 @@ import {
   updateDoc,
   type Unsubscribe,
 } from "firebase/firestore";
+import { getDownloadURL, getStorage, ref, uploadBytes } from "firebase/storage";
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY ?? "AIzaSyCteJ1h1iLR-OmenBOtPjn4zdmkQRQKdyU",
@@ -37,6 +38,7 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 export const db = getFirestore(app);
+export const storage = getStorage(app);
 
 setPersistence(auth, browserLocalPersistence).catch(() => undefined);
 
@@ -57,6 +59,13 @@ export type ModuleRecord = {
   amount?: number;
   date?: string;
   status?: string;
+  type?: "event" | "finance" | "study" | "book" | "note";
+  category?: string;
+  kind?: "income" | "expense" | "debt";
+  fileUrl?: string;
+  fileName?: string;
+  currentPage?: number;
+  totalPages?: number;
 };
 
 export type FirebaseModuleRecord = ModuleRecord & { id: string };
@@ -110,6 +119,14 @@ export async function createModuleRecord(uid: string, record: ModuleRecord) {
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
+}
+
+export async function uploadBookPdf(uid: string, file: File) {
+  if (file.type !== "application/pdf") throw new Error("Selecione um arquivo PDF.");
+  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "-");
+  const fileRef = ref(storage, `users/${uid}/books/${Date.now()}-${safeName}`);
+  await uploadBytes(fileRef, file, { contentType: "application/pdf" });
+  return getDownloadURL(fileRef);
 }
 
 export function observeModuleRecords(uid: string, callback: (records: FirebaseModuleRecord[]) => void, onError?: (error: Error) => void): Unsubscribe {
