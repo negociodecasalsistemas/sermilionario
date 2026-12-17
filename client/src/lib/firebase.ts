@@ -68,6 +68,7 @@ export type ModuleRecord = {
   currentPage?: number;
   totalPages?: number;
   markedPages?: number[];
+  textHighlights?: { page: number; text: string }[];
   readingNote?: string;
 };
 
