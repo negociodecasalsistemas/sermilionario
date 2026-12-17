@@ -93,7 +93,9 @@ function Library({ uid, records, onBack, onAdd, onEdit, onDelete }: { uid: strin
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
   const [note, setNote] = useState("");
+  const [selectedText, setSelectedText] = useState("");
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const textLayerRef = useRef<HTMLDivElement>(null);
   const markedPages = selected?.markedPages ?? [];
   const openBook = async (book: FirebaseModuleRecord) => {
     setSelected(book); setLoading(true); setPdf(null); setPage(book.currentPage || 1); setNote(book.readingNote || "");
@@ -106,12 +108,36 @@ function Library({ uid, records, onBack, onAdd, onEdit, onDelete }: { uid: strin
     pdfjsLib.getDocument({ data: bytes }).promise.then((loaded: any) => { setPdf(loaded); if (selected && selected.totalPages !== loaded.numPages) updateModuleRecord(uid, selected.id, { totalPages: loaded.numPages }); }).catch(() => undefined);
   }, [bookData, selected, uid]);
   useEffect(() => {
-    if (!pdf || !canvasRef.current) return;
-    pdf.getPage(page).then((pdfPage: any) => { const viewport = pdfPage.getViewport({ scale: 1.35 }); const canvas = canvasRef.current!; canvas.width = viewport.width; canvas.height = viewport.height; pdfPage.render({ canvasContext: canvas.getContext("2d"), viewport }); });
-  }, [pdf, page]);
+    if (!pdf || !canvasRef.current || !textLayerRef.current) return;
+    let cancelled = false;
+    pdf.getPage(page).then(async (pdfPage: any) => {
+      const viewport = pdfPage.getViewport({ scale: 1.35 });
+      const canvas = canvasRef.current!;
+      canvas.width = viewport.width; canvas.height = viewport.height;
+      await pdfPage.render({ canvasContext: canvas.getContext("2d"), viewport }).promise;
+      if (cancelled || !textLayerRef.current) return;
+      textLayerRef.current.replaceChildren();
+      textLayerRef.current.style.width = `${viewport.width}px`;
+      textLayerRef.current.style.height = `${viewport.height}px`;
+      const textContent = await pdfPage.getTextContent();
+      const layer = new pdfjsLib.TextLayer({ textContentSource: textContent, container: textLayerRef.current, viewport });
+      await layer.render();
+      const saved = selected?.textHighlights?.filter(item => item.page === page) ?? [];
+      textLayerRef.current.querySelectorAll("span").forEach(span => { if (saved.some(item => span.textContent?.toLowerCase().includes(item.text.toLowerCase()))) span.classList.add("saved-highlight"); });
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [pdf, page, selected?.textHighlights]);
   const markPage = async () => { if (!selected) return; const next = markedPages.includes(page) ? markedPages.filter(item => item !== page) : [...markedPages, page]; await updateModuleRecord(uid, selected.id, { markedPages: next, currentPage: page }); setSelected({ ...selected, markedPages: next, currentPage: page }); };
   const saveNote = async () => { if (!selected) return; await updateModuleRecord(uid, selected.id, { readingNote: note, currentPage: page }); setSelected({ ...selected, readingNote: note, currentPage: page }); };
-  if (selected) return <PageFrame kicker="LEITOR INTERNO" title={selected.title} description={`${pdf?.numPages ?? selected.totalPages ?? "…"} páginas · progresso salvo automaticamente`} onBack={() => { setSelected(null); setBookData(""); setPdf(null); }}><div className="reader-toolbar"><button onClick={() => setPage(Math.max(1, page - 1))} disabled={page <= 1}><ChevronLeft size={17} /></button><span>Página <strong>{page}</strong> de {pdf?.numPages ?? selected.totalPages ?? "…"}</span><button onClick={() => setPage(Math.min(pdf?.numPages ?? page + 1, page + 1))}><ChevronRight size={17} /></button><button className={cn("reader-tool", markedPages.includes(page) && "reader-tool-active")} onClick={markPage}>★ Marcar página</button><button className="reader-tool" onClick={() => document.documentElement.requestFullscreen?.()}>Tela cheia</button></div><div className="reader-progress"><div style={{ width: `${pdf ? (page / pdf.numPages) * 100 : 0}%` }} /></div>{loading ? <div className="empty-panel">Recompondo as páginas do livro…</div> : <div className="reader-stage"><div className="paper-sheet"><canvas ref={canvasRef} /></div></div>}<div className="reader-notes"><span className="section-kicker">ANOTAÇÃO DE LEITURA</span><textarea value={note} onChange={e => setNote(e.target.value)} placeholder="Escreva uma ideia desta página..." /><Button size="sm" className="lime-button" onClick={saveNote}>Salvar nota</Button></div></PageFrame>;
+  const highlightSelection = async () => {
+    if (!selected || !selectedText.trim()) return;
+    const text = selectedText.trim();
+    const next = [...(selected.textHighlights ?? []).filter(item => !(item.page === page && item.text === text)), { page, text }];
+    await updateModuleRecord(uid, selected.id, { textHighlights: next, currentPage: page });
+    setSelected({ ...selected, textHighlights: next, currentPage: page });
+    window.getSelection()?.removeAllRanges(); setSelectedText("");
+  };
+  if (selected) return <PageFrame kicker="LEITOR INTERNO" title={selected.title} description={`${pdf?.numPages ?? selected.totalPages ?? "…"} páginas · progresso salvo automaticamente`} onBack={() => { setSelected(null); setBookData(""); setPdf(null); }}><div className="reader-toolbar"><button onClick={() => setPage(Math.max(1, page - 1))} disabled={page <= 1}><ChevronLeft size={17} /></button><span>Página <strong>{page}</strong> de {pdf?.numPages ?? selected.totalPages ?? "…"}</span><button onClick={() => setPage(Math.min(pdf?.numPages ?? page + 1, page + 1))}><ChevronRight size={17} /></button><button className={cn("reader-tool", markedPages.includes(page) && "reader-tool-active")} onClick={markPage}>★ Marcar página</button><button className={cn("reader-tool", selectedText && "reader-tool-active")} onClick={highlightSelection} disabled={!selectedText}>✦ Destacar seleção</button><button className="reader-tool" onClick={() => document.documentElement.requestFullscreen?.()}>Tela cheia</button></div><p className="reader-hint">Selecione uma frase no texto e clique em “Destacar seleção”. Use a rolagem para ler a página inteira.</p><div className="reader-progress"><div style={{ width: `${pdf ? (page / pdf.numPages) * 100 : 0}%` }} /></div>{loading ? <div className="empty-panel">Recompondo as páginas do livro…</div> : <div className="reader-stage"><div className="paper-sheet page-turn" onMouseUp={() => setSelectedText(window.getSelection()?.toString() ?? "")}><canvas ref={canvasRef} /><div ref={textLayerRef} className="text-layer" /></div></div>}<div className="reader-notes"><span className="section-kicker">ANOTAÇÃO DE LEITURA</span><textarea value={note} onChange={e => setNote(e.target.value)} placeholder="Escreva uma ideia desta página..." /><Button size="sm" className="lime-button" onClick={saveNote}>Salvar nota</Button></div></PageFrame>;
   return <PageFrame kicker="BIBLIOTECA PESSOAL" title="Leia seus próprios livros." description="Envie um PDF e use um leitor interno com capa, páginas, progresso e marcadores." onBack={onBack} action={<Button className="lime-button page-action" onClick={onAdd}><Upload size={16} /> Enviar PDF</Button>}><div className="book-grid">{records.length === 0 ? <Empty text="Envie seu primeiro livro em PDF." /> : records.map(book => <div className="book-card" key={book.id}><button onClick={() => openBook(book)}><BookCover uid={uid} book={book} /><strong>{book.title}</strong><small>{book.fileName}</small><span>{book.currentPage ? `Página ${book.currentPage}` : "Começar leitura"}</span></button><div><button onClick={() => onEdit(book)}>Editar</button><button onClick={() => onDelete(book)}>Apagar</button></div></div>)}</div></PageFrame>;
 }
 
