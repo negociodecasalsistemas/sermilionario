@@ -1,183 +1,92 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { User } from "firebase/auth";
-import {
-  Activity, ArrowUpRight, BookOpen, Brain, CalendarDays, Check, ChevronDown,
-  CircleDollarSign, Clock3, FileText, Flag, Home as HomeIcon, Landmark,
-  LayoutDashboard, Menu, MoreHorizontal, Pencil, Plus, Search, Settings2,
-  Sparkles, Target, TrendingUp, Users, WalletCards, X, Zap
-} from "lucide-react";
+import { Activity, ArrowLeft, BookOpen, Brain, CalendarDays, Check, ChevronLeft, ChevronRight, CircleDollarSign, FileText, Flag, LayoutDashboard, LogOut, MoreHorizontal, Plus, Search, Sparkles, Target, TrendingUp, Upload, WalletCards, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import {
-  createTask,
-  createModuleRecord,
-  loginWithEmail,
-  loginWithGoogle,
-  logoutFirebase,
-  observeAuth,
-  observeModuleRecords,
-  observeTasks,
-  registerWithEmail,
-  updateTask,
-  type FirebaseModuleRecord,
-} from "@/lib/firebase";
+import { createModuleRecord, createTask, loginWithEmail, loginWithGoogle, logoutFirebase, observeAuth, observeModuleRecords, observeTasks, registerWithEmail, updateTask, uploadBookPdf, type FirebaseModuleRecord } from "@/lib/firebase";
 
 type Priority = "Importante" | "Circunstancial" | "Urgente";
 type Module = "Hoje" | "Agenda" | "Finanças" | "Estudos" | "Leitura" | "Caderno" | "Desempenho";
-
 type Task = { id: string; title: string; area: string; time: string; priority: Priority; done: boolean; date: string };
-
-const initialTasks: Task[] = [];
-
-const nav: { label: Module; icon: any }[] = [
-  { label: "Hoje", icon: LayoutDashboard },
-  { label: "Agenda", icon: CalendarDays },
-  { label: "Finanças", icon: CircleDollarSign },
-  { label: "Estudos", icon: Brain },
-  { label: "Leitura", icon: BookOpen },
-  { label: "Caderno", icon: FileText },
-  { label: "Desempenho", icon: Activity },
+const modules: { label: Module; icon: any }[] = [
+  { label: "Hoje", icon: LayoutDashboard }, { label: "Agenda", icon: CalendarDays }, { label: "Finanças", icon: CircleDollarSign },
+  { label: "Estudos", icon: Brain }, { label: "Leitura", icon: BookOpen }, { label: "Caderno", icon: FileText }, { label: "Desempenho", icon: Activity },
 ];
-
 const money = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
-
-function PriorityBadge({ priority }: { priority: Priority }) {
-  return <span className={cn("priority-badge", priority === "Importante" && "priority-important", priority === "Urgente" && "priority-urgent")}>{priority}</span>;
-}
-
-function Stat({ label, value, note, positive = false, icon: Icon }: { label: string; value: string; note: string; positive?: boolean; icon: any }) {
-  return <div className="stat-card"><div className="stat-top"><span>{label}</span><Icon size={17} /></div><strong>{value}</strong><small className={positive ? "positive" : ""}>{note}</small></div>;
-}
+const weekdays = ["D", "S", "T", "Q", "Q", "S", "S"];
+const isoToday = new Date().toISOString().slice(0, 10);
 
 export default function Home() {
   const [user, setUser] = useState<User | null | undefined>(undefined);
   const [active, setActive] = useState<Module>("Hoje");
-  const [tasks, setTasks] = useState<Task[]>(initialTasks);
+  const [tasks, setTasks] = useState<Task[]>([]);
   const [records, setRecords] = useState<FirebaseModuleRecord[]>([]);
-  const [firebaseError, setFirebaseError] = useState("");
-  const [showAdd, setShowAdd] = useState(false);
-  const [addContext, setAddContext] = useState<Module>("Hoje");
-  const [newTask, setNewTask] = useState("");
-  const [recordDescription, setRecordDescription] = useState("");
-  const [recordAmount, setRecordAmount] = useState("");
-  const [recordDate, setRecordDate] = useState("");
+  const [error, setError] = useState("");
+  const [modal, setModal] = useState<Module | null>(null);
   const [search, setSearch] = useState("");
-  const today = new Date();
-  const dateLabel = today.toLocaleDateString("pt-BR", { weekday: "long", day: "2-digit", month: "long" });
-  const doneCount = tasks.filter(t => t.done).length;
-  const execution = tasks.length ? Math.round((doneCount / tasks.length) * 100) : 0;
-  const focusTask = tasks.find(task => task.priority === "Importante" && !task.done);
-  const filtered = tasks.filter(t => t.title.toLowerCase().includes(search.toLowerCase()));
-
-  const grouped = useMemo(() => ({
-    important: filtered.filter(t => t.priority === "Importante"),
-    circumstantial: filtered.filter(t => t.priority === "Circunstancial"),
-    urgent: filtered.filter(t => t.priority === "Urgente"),
-  }), [filtered]);
 
   useEffect(() => observeAuth(setUser), []);
-
   useEffect(() => {
-    if (!user) {
-      setTasks([]);
-      setRecords([]);
-      return;
-    }
-    return observeTasks(user.uid, setTasks, () => setFirebaseError("Não foi possível carregar suas tarefas. Verifique as regras do Firestore."));
+    if (!user) { setTasks([]); setRecords([]); return; }
+    const stopTasks = observeTasks(user.uid, setTasks, e => setError(e.message));
+    const stopRecords = observeModuleRecords(user.uid, setRecords, e => setError(e.message));
+    return () => { stopTasks(); stopRecords(); };
   }, [user]);
-
-  useEffect(() => {
-    if (!user) return;
-    return observeModuleRecords(user.uid, setRecords, () => setFirebaseError("Não foi possível carregar seus registros dos módulos."));
-  }, [user]);
-
-  const toggleTask = async (id: string) => {
-    if (!user) return;
-    const task = tasks.find(item => item.id === id);
-    if (task) await updateTask(user.uid, id, { done: !task.done });
-  };
-  const addTask = async () => {
-    if (!user || !newTask.trim()) return;
-    await createTask(user.uid, { title: newTask.trim(), area: addContext, time: "A definir", priority: "Importante", done: false, date: "Hoje" });
-    closeRecordModal();
-  };
-  const addModuleRecord = async () => {
-    if (!user || !newTask.trim() || addContext === "Hoje" || addContext === "Desempenho") return;
-    await createModuleRecord(user.uid, {
-      module: addContext,
-      title: newTask.trim(),
-      description: recordDescription.trim() || undefined,
-      amount: recordAmount ? Number(recordAmount.replace(",", ".")) : undefined,
-      date: recordDate || undefined,
-      status: "aberto",
-    });
-    closeRecordModal();
-  };
-  const closeRecordModal = () => {
-    setNewTask("");
-    setRecordDescription("");
-    setRecordAmount("");
-    setRecordDate("");
-    setShowAdd(false);
-  };
 
   if (user === undefined) return <div className="auth-loading">Carregando seu sistema…</div>;
-  if (!user) return <LoginScreen error={firebaseError} onError={setFirebaseError} />;
+  if (!user) return <LoginScreen error={error} onError={setError} />;
 
+  const openModule = (module: Module) => setActive(module);
   return <div className="app-shell">
     <aside className="sidebar">
       <div className="brand"><div className="brand-mark">m<span>·</span></div><div><div className="brand-name">milionários</div><div className="brand-sub">sistema de execução</div></div></div>
-      <button className="profile-mini" onClick={() => logoutFirebase()}><div className="avatar">{user.email?.slice(0, 2).toUpperCase() ?? "EU"}</div><div><strong>{user.email}</strong><small>Sair da conta</small></div><ChevronDown size={15} /></button>
+      <button className="profile-mini" onClick={() => logoutFirebase()}><div className="avatar">{(user.email ?? "eu").slice(0, 2).toUpperCase()}</div><div><strong>{user.email}</strong><small><LogOut size={11} /> sair da conta</small></div></button>
       <div className="nav-label">NAVEGAÇÃO</div>
-      <nav>{nav.map(({ label, icon: Icon }) => <button key={label} className={cn("nav-item", active === label && "active")} onClick={() => setActive(label)}><Icon size={18} /><span>{label}</span>{label === "Hoje" && <span className="today-dot" />}</button>)}</nav>
-      <div className="sidebar-bottom"><div className="quote"><Sparkles size={15} /><span>Consistência vence intensidade.</span></div><button className="nav-item"><Settings2 size={18} /><span>Configurações</span></button></div>
+      <nav>{modules.map(({ label, icon: Icon }) => <button key={label} className={cn("nav-item", active === label && "active")} onClick={() => openModule(label)}><Icon size={18} /><span>{label}</span>{label === "Hoje" && <span className="today-dot" />}</button>)}</nav>
+      <div className="sidebar-bottom"><div className="quote"><Sparkles size={15} /><span>Consistência vence intensidade.</span></div></div>
     </aside>
-
     <main className="main-content">
-      <header className="topbar"><div className="breadcrumb"><span>milionários</span><span>/</span><strong>{active.toLowerCase()}</strong></div><div className="top-actions"><div className="search-box"><Search size={16} /><input placeholder="Buscar no sistema" value={search} onChange={e => setSearch(e.target.value)} /></div><button className="icon-button"><BellIcon /></button><div className="top-avatar">NC</div></div></header>
-      {active === "Hoje" ? <>
-        <section className="hero"><div><div className="eyebrow"><span className="live-dot" /> {dateLabel}</div><h1>Derrube a primeira peça.</h1><p>Uma ação importante feita hoje move a vida inteira para frente.</p></div><div className="hero-actions"><Button variant="outline" className="date-button"><CalendarDays size={16} /> Hoje <ChevronDown size={14} /></Button><Button onClick={() => { setAddContext("Hoje"); setShowAdd(true); }} className="lime-button"><Plus size={17} /> Nova tarefa</Button></div></section>
-        <section className="stats-grid"><Stat label="Execução hoje" value={`${execution}%`} note={`${doneCount} de ${tasks.length} tarefas concluídas`} positive={tasks.length > 0} icon={Target} /><Stat label="Sequência" value="—" note="comece sua sequência hoje" icon={Zap} /><Stat label="Patrimônio" value="—" note="adicione seus dados em Finanças" icon={TrendingUp} /><Stat label="Foco acumulado" value="—" note="registre seu primeiro bloco" icon={Clock3} /></section>
-        <section className="content-grid"><div className="primary-column"><div className="section-heading"><div><span className="section-kicker">A PRIMEIRA PEÇA</span><h2>O que realmente faz hoje valer a pena?</h2></div><button className="more"><MoreHorizontal size={20} /></button></div>{focusTask ? <div className="focus-card"><div className="focus-line" /><div className="focus-content"><div className="focus-meta"><PriorityBadge priority="Importante" /><span>{focusTask.area} · {focusTask.time}</span></div><h3>{focusTask.title}</h3><p>Esta é a primeira ação importante do seu dia. Ao concluí-la, você avança de verdade.</p><div className="focus-footer"><button className="check-button" onClick={() => toggleTask(focusTask.id)} /> <span>Marcar como concluído</span><button className="focus-edit"><Pencil size={15} /> Editar</button></div></div></div> : <div className="focus-card empty-focus"><div className="focus-line" /><div className="focus-content"><div className="focus-meta"><PriorityBadge priority="Importante" /><span>nenhuma ação definida</span></div><h3>Defina a primeira peça do seu dia.</h3><p>Crie uma tarefa importante para indicar qual ação vai mover sua vida para frente hoje.</p><div className="focus-footer"><Button className="lime-button" onClick={() => setShowAdd(true)}><Plus size={15} /> Criar primeira ação</Button></div></div></div>}
-        <div className="section-heading task-heading"><div><span className="section-kicker">LISTA DO DIA</span><h2>Todo o resto</h2></div><span className="task-count">{doneCount}/{tasks.length} concluídas</span></div><div className="task-list">{grouped.important.map(t => <TaskRow key={t.id} task={t} onToggle={toggleTask} />)}{grouped.urgent.map(t => <TaskRow key={t.id} task={t} onToggle={toggleTask} />)}{grouped.circumstantial.map(t => <TaskRow key={t.id} task={t} onToggle={toggleTask} />)}</div></div>
-        <aside className="right-column"><div className="panel progress-panel"><div className="panel-heading"><div><span className="section-kicker">RITMO DA SEMANA</span><h3>Seu histórico começa aqui</h3></div><ArrowUpRight size={17} /></div><div className="big-progress"><strong>{execution}<span>%</span></strong><small>{tasks.length ? "execução registrada hoje" : "sem dados registrados"}</small></div><div className="week-bars">{[0, 0, 0, 0, execution, 0, 0].map((h, i) => <div className="day-bar" key={i}><div className={cn("bar-track", i === 4 && "today-bar")}><div style={{ height: `${Math.max(h, 4)}%` }} /></div><small>{["S", "T", "Q", "Q", "S", "S", "D"][i]}</small></div>)}</div></div><div className="panel next-panel"><div className="panel-heading"><div><span className="section-kicker">PRÓXIMOS MARCOS</span><h3>Seus compromissos aparecerão aqui</h3></div><Flag size={17} /></div><div className="empty-panel"><CalendarDays size={19} /><p>Adicione tarefas com prazo ou registros financeiros para acompanhar seus próximos marcos.</p><Button variant="outline" size="sm" onClick={() => setActive("Agenda")}>Abrir agenda</Button></div></div><div className="insight-card"><div className="insight-icon"><Sparkles size={17} /></div><div><strong>Seu sistema está limpo</strong><p>Agora adicione apenas informações reais da sua vida e dos seus objetivos.</p></div></div></aside></section>
-      </> : <ModuleView active={active} records={records} onBack={() => setActive("Hoje")} onAdd={() => { setAddContext(active); setShowAdd(true); }} />}
+      <header className="topbar"><div className="breadcrumb"><span>milionários</span><span>/</span><strong>{active.toLowerCase()}</strong></div><div className="top-actions"><div className="search-box"><Search size={16} /><input placeholder="Buscar" value={search} onChange={e => setSearch(e.target.value)} /></div><div className="top-avatar">{(user.email ?? "eu").slice(0, 2).toUpperCase()}</div></div></header>
+      {active === "Hoje" ? <Today tasks={tasks} search={search} onAdd={() => setModal("Hoje")} onToggle={async id => { const task = tasks.find(t => t.id === id); if (task) await updateTask(user.uid, id, { done: !task.done }); }} /> : <ModulePage module={active} records={records} tasks={tasks} onBack={() => setActive("Hoje")} onAdd={() => setModal(active)} />}
     </main>
-    {showAdd && <div className="modal-backdrop" onClick={closeRecordModal}><div className="modal" onClick={e => e.stopPropagation()}><div className="modal-title"><div><span className="section-kicker">{addContext === "Hoje" ? "NOVA TAREFA" : `NOVO REGISTRO · ${addContext.toUpperCase()}`}</span><h2>{addContext === "Hoje" ? "Qual é a próxima peça?" : `O que você quer registrar em ${addContext.toLowerCase()}?`}</h2></div><button onClick={closeRecordModal}><X size={19} /></button></div><p className="modal-context">{addContext === "Hoje" ? "Tarefas diárias ficam na sua lista de execução." : "Este registro será salvo separado das suas tarefas diárias."}</p><input autoFocus value={newTask} onChange={e => setNewTask(e.target.value)} onKeyDown={e => e.key === "Enter" && (addContext === "Hoje" ? addTask() : addModuleRecord())} placeholder={addContext === "Hoje" ? "Ex.: entregar projeto do cliente" : addContext === "Finanças" ? "Ex.: conta de água" : addContext === "Leitura" ? "Ex.: livro que comecei" : addContext === "Caderno" ? "Ex.: aprendizado de hoje" : `Ex.: registro de ${addContext.toLowerCase()}`} />{addContext !== "Hoje" && <textarea className="record-textarea" value={recordDescription} onChange={e => setRecordDescription(e.target.value)} placeholder={addContext === "Caderno" ? "Escreva sua anotação..." : "Descrição ou observação (opcional)"} />}{addContext === "Finanças" && <div className="record-row"><input type="number" min="0" step="0.01" value={recordAmount} onChange={e => setRecordAmount(e.target.value)} placeholder="Valor (opcional)" /><input type="date" value={recordDate} onChange={e => setRecordDate(e.target.value)} /></div>}{addContext !== "Hoje" && addContext !== "Caderno" && addContext !== "Finanças" && <input type="date" value={recordDate} onChange={e => setRecordDate(e.target.value)} />}{<div className="modal-actions"><Button variant="outline" onClick={closeRecordModal}>Cancelar</Button><Button className="lime-button" onClick={addContext === "Hoje" ? addTask : addModuleRecord}>{addContext === "Hoje" ? "Salvar tarefa" : `Salvar em ${addContext}`}</Button></div>}</div></div>}
+    {modal && <RecordModal module={modal} uid={user.uid} onClose={() => setModal(null)} onSaved={() => setModal(null)} onError={setError} />}
+    {error && <div className="toast-error" onClick={() => setError("")}>{error}<X size={14} /></div>}
   </div>;
 }
 
-function LoginScreen({ error, onError }: { error: string; onError: (message: string) => void }) {
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [register, setRegister] = useState(false);
-  const [busy, setBusy] = useState(false);
-
-  const submit = async () => {
-    if (!email || !password) return onError("Informe seu e-mail e sua senha.");
-    setBusy(true);
-    onError("");
-    try {
-      if (register) await registerWithEmail(email, password);
-      else await loginWithEmail(email, password);
-    } catch (firebaseError: any) {
-      const messages: Record<string, string> = {
-        "auth/invalid-credential": "E-mail ou senha incorretos.",
-        "auth/email-already-in-use": "Este e-mail já está cadastrado.",
-        "auth/weak-password": "A senha precisa ter pelo menos 6 caracteres.",
-        "auth/invalid-email": "Informe um e-mail válido.",
-      };
-      onError(messages[firebaseError?.code] ?? "Não foi possível entrar. Tente novamente.");
-    } finally { setBusy(false); }
-  };
-
-  return <div className="auth-shell"><div className="auth-card"><div className="brand auth-brand"><div className="brand-mark">m<span>·</span></div><div><div className="brand-name">milionários</div><div className="brand-sub">sistema de execução</div></div></div><span className="section-kicker">SEU ESPAÇO PESSOAL</span><h1>{register ? "Crie seu plano." : "Volte para o seu plano."}</h1><p>Seus objetivos, tarefas e finanças ficam separados e protegidos na sua própria conta.</p><div className="auth-fields"><input type="email" placeholder="seu@email.com" value={email} onChange={e => setEmail(e.target.value)} /><input type="password" placeholder="senha" value={password} onChange={e => setPassword(e.target.value)} onKeyDown={e => e.key === "Enter" && submit()} /></div>{error && <div className="auth-error">{error}</div>}<Button className="lime-button auth-submit" disabled={busy} onClick={submit}>{busy ? "Aguarde…" : register ? "Criar minha conta" : "Entrar"}</Button><div className="auth-divider"><span>ou</span></div><Button variant="outline" className="google-button" onClick={() => loginWithGoogle().catch(() => onError("Não foi possível entrar com Google."))}>Continuar com Google</Button><button className="auth-switch" onClick={() => { setRegister(!register); onError(""); }}>{register ? "Já tenho uma conta" : "Ainda não tenho uma conta"}</button></div><div className="auth-note"><LockIcon /> Seus dados pertencem somente a você.</div></div>;
+function Today({ tasks, search, onAdd, onToggle }: { tasks: Task[]; search: string; onAdd: () => void; onToggle: (id: string) => void }) {
+  const filtered = tasks.filter(task => task.title.toLowerCase().includes(search.toLowerCase()));
+  const done = tasks.filter(task => task.done).length;
+  const focus = tasks.find(task => !task.done && task.priority === "Importante");
+  const grouped = ["Importante", "Urgente", "Circunstancial"] as Priority[];
+  return <><section className="hero"><div><div className="eyebrow"><span className="live-dot" /> {new Date().toLocaleDateString("pt-BR", { weekday: "long", day: "2-digit", month: "long" })}</div><h1>Derrube a primeira peça.</h1><p>Uma ação importante feita hoje move a vida inteira para frente.</p></div><Button onClick={onAdd} className="lime-button"><Plus size={17} /> Nova tarefa</Button></section><section className="stats-grid"><Stat label="Execução hoje" value={tasks.length ? `${Math.round(done / tasks.length * 100)}%` : "0%"} note={`${done} de ${tasks.length} concluídas`} icon={Target} /><Stat label="Primeira peça" value={focus ? "definida" : "—"} note={focus ? "pronta para executar" : "crie uma importante"} icon={Sparkles} /><Stat label="Importantes" value={String(tasks.filter(t => t.priority === "Importante").length)} note="ações que movem a vida" icon={TrendingUp} /><Stat label="Circunstanciais" value={String(tasks.filter(t => t.priority === "Circunstancial").length)} note="podem esperar" icon={MoreHorizontal} /></section><section className="content-grid"><div className="primary-column"><div className="section-heading"><div><span className="section-kicker">A PRIMEIRA PEÇA</span><h2>{focus ? focus.title : "Defina o avanço de hoje."}</h2></div></div><div className="focus-card"><div className="focus-line" /><div className="focus-content"><div className="focus-meta"><PriorityBadge priority="Importante" /><span>{focus ? focus.area : "sua próxima ação"}</span></div><p>{focus ? "Faça esta ação antes de cuidar do que é circunstancial." : "Clique em Nova tarefa e crie uma ação importante real para o seu dia."}</p><div className="focus-footer">{focus ? <button className="check-button" onClick={() => onToggle(focus.id)}><Check size={15} /></button> : <Button className="lime-button" onClick={onAdd}><Plus size={15} /> Criar primeira ação</Button>}</div></div></div><div className="section-heading task-heading"><div><span className="section-kicker">LISTA DO DIA</span><h2>Execução</h2></div><span className="task-count">{done}/{tasks.length}</span></div><div className="task-list">{grouped.flatMap(priority => filtered.filter(t => t.priority === priority).map(task => <TaskRow key={task.id} task={task} onToggle={onToggle} />))}</div></div><aside className="right-column"><div className="panel"><div className="panel-heading"><div><span className="section-kicker">REGRA DO DOMINÓ</span><h3>Importante vem antes.</h3></div><Flag size={17} /></div><p className="panel-copy">Circunstancial é tudo que pode esperar. Urgente só nasce quando uma importante passa do prazo.</p></div><div className="insight-card"><div className="insight-icon"><Sparkles size={17} /></div><div><strong>Seu sistema está limpo</strong><p>Todos os dados exibidos aqui foram cadastrados por você.</p></div></div></aside></section></>;
 }
 
-function LockIcon() { return <span className="lock-icon">●</span>; }
+function ModulePage({ module, records, tasks, onBack, onAdd }: { module: Module; records: FirebaseModuleRecord[]; tasks: Task[]; onBack: () => void; onAdd: () => void }) {
+  const moduleRecords = records.filter(record => record.module === module);
+  if (module === "Agenda") return <Agenda records={moduleRecords} onBack={onBack} onAdd={onAdd} />;
+  if (module === "Finanças") return <Finances records={moduleRecords} onBack={onBack} onAdd={onAdd} />;
+  if (module === "Leitura") return <Library records={moduleRecords} onBack={onBack} onAdd={onAdd} />;
+  if (module === "Caderno") return <Notebook records={moduleRecords} onBack={onBack} onAdd={onAdd} />;
+  if (module === "Desempenho") return <Performance tasks={tasks} records={records} onBack={onBack} />;
+  return <Studies records={moduleRecords} onBack={onBack} onAdd={onAdd} />;
+}
 
-function TaskRow({ task, onToggle }: { task: Task; onToggle: (id: string) => void }) { return <div className={cn("task-row", task.done && "done")}><button className="task-check" onClick={() => onToggle(task.id)}>{task.done && <Check size={14} />}</button><div className="task-main"><strong>{task.title}</strong><div><span>{task.area}</span><span>·</span><span>{task.time}</span></div></div><PriorityBadge priority={task.priority} /><button className="row-more"><MoreHorizontal size={17} /></button></div>; }
-function Milestone({ title, meta, amount, icon: Icon }: { title: string; meta: string; amount?: string; icon: any }) { return <div className="milestone"><div className="milestone-icon"><Icon size={16} /></div><div className="milestone-copy"><strong>{title}</strong><small>{meta}</small></div>{amount && <b>{amount}</b>}</div>; }
-function BellIcon() { return <span className="bell-icon"><Activity size={17} /></span>; }
+function PageFrame({ kicker, title, description, onBack, children, action }: { kicker: string; title: string; description: string; onBack: () => void; children: React.ReactNode; action?: React.ReactNode }) { return <div className="module-view"><button className="back-link" onClick={onBack}><ArrowLeft size={14} /> voltar para hoje</button><div className="module-hero"><span className="section-kicker">{kicker}</span><h1>{title}</h1><p>{description}</p></div>{action}{children}</div>; }
+function Agenda({ records, onBack, onAdd }: { records: FirebaseModuleRecord[]; onBack: () => void; onAdd: () => void }) { const [week, setWeek] = useState(new Date()); const days = Array.from({ length: 7 }, (_, i) => new Date(week.getFullYear(), week.getMonth(), week.getDate() - week.getDay() + i)); return <PageFrame kicker="CALENDÁRIO" title="Veja todos os seus dias." description="Adicione compromissos, prazos e blocos de execução. A semana é organizada de domingo a sábado." onBack={onBack} action={<Button className="lime-button page-action" onClick={onAdd}><Plus size={16} /> Adicionar compromisso</Button>}><div className="calendar-panel"><div className="calendar-toolbar"><button onClick={() => setWeek(new Date(week.getFullYear(), week.getMonth(), week.getDate() - 7))}><ChevronLeft size={17} /></button><strong>{week.toLocaleDateString("pt-BR", { month: "long", year: "numeric" })}</strong><button onClick={() => setWeek(new Date(week.getFullYear(), week.getMonth(), week.getDate() + 7))}><ChevronRight size={17} /></button></div><div className="calendar-grid">{days.map((day, index) => { const key = day.toISOString().slice(0, 10); const items = records.filter(r => r.date === key); return <div className={cn("calendar-day", key === isoToday && "calendar-today")} key={key}><span className="weekday">{weekdays[index]}</span><strong>{day.getDate()}</strong>{items.map(item => <div className="calendar-event" key={item.id}>{item.title}</div>)}</div>; })}</div></div></PageFrame>; }
+function Finances({ records, onBack, onAdd }: { records: FirebaseModuleRecord[]; onBack: () => void; onAdd: () => void }) { const income = records.filter(r => r.kind === "income").reduce((sum, r) => sum + (r.amount ?? 0), 0); const expense = records.filter(r => r.kind !== "income").reduce((sum, r) => sum + (r.amount ?? 0), 0); return <PageFrame kicker="DINHEIRO COM DIREÇÃO" title="Controle o que entra e sai." description="Registre receitas, despesas e dívidas. O saldo abaixo é calculado apenas a partir do que você lançar." onBack={onBack} action={<Button className="lime-button page-action" onClick={onAdd}><Plus size={16} /> Novo lançamento</Button>}><div className="finance-stats"><div><span>Entradas</span><strong className="money-in">{money.format(income)}</strong></div><div><span>Saídas e dívidas</span><strong className="money-out">{money.format(expense)}</strong></div><div><span>Saldo registrado</span><strong>{money.format(income - expense)}</strong></div></div><div className="record-table">{records.length === 0 ? <Empty text="Nenhum lançamento financeiro cadastrado." /> : records.map(record => <div className="record-line" key={record.id}><div><strong>{record.title}</strong><small>{record.category ?? "sem categoria"} · {record.date ?? "sem data"}</small></div><b className={record.kind === "income" ? "money-in" : "money-out"}>{record.kind === "income" ? "+" : "-"}{money.format(record.amount ?? 0)}</b></div>)}</div></PageFrame>; }
+function Studies({ records, onBack, onAdd }: { records: FirebaseModuleRecord[]; onBack: () => void; onAdd: () => void }) { return <PageFrame kicker="CAPITAL DE HABILIDADES" title="Aprenda o que aumenta seu valor." description="Marketing, comunicação, liderança e posicionamento entram aqui como trilhas reais de desenvolvimento." onBack={onBack} action={<Button className="lime-button page-action" onClick={onAdd}><Plus size={16} /> Novo estudo</Button>}><div className="record-table">{records.length === 0 ? <Empty text="Cadastre o primeiro estudo ou trilha." /> : records.map(record => <div className="record-line" key={record.id}><div><strong>{record.title}</strong><small>{record.description ?? "sem observação"} · {record.date ?? "sem data"}</small></div><span className="priority-badge">estudo</span></div>)}</div></PageFrame>; }
+function Library({ records, onBack, onAdd }: { records: FirebaseModuleRecord[]; onBack: () => void; onAdd: () => void }) { const [selected, setSelected] = useState<FirebaseModuleRecord | null>(null); return <PageFrame kicker="BIBLIOTECA PESSOAL" title="Leia seus próprios livros." description="Envie um PDF da sua pasta, abra no leitor e registre o progresso." onBack={onBack} action={<Button className="lime-button page-action" onClick={onAdd}><Upload size={16} /> Enviar PDF</Button>}>{selected ? <div className="reader-panel"><button className="back-link" onClick={() => setSelected(null)}>← voltar para biblioteca</button><h2>{selected.title}</h2><iframe title={selected.title} src={selected.fileUrl} className="pdf-reader" /></div> : <div className="book-grid">{records.length === 0 ? <Empty text="Envie seu primeiro livro em PDF." /> : records.map(book => <button className="book-card" key={book.id} onClick={() => setSelected(book)}><BookOpen size={26} /><strong>{book.title}</strong><small>{book.fileName}</small><span>Abrir leitura</span></button>)}</div>}</PageFrame>; }
+function Notebook({ records, onBack, onAdd }: { records: FirebaseModuleRecord[]; onBack: () => void; onAdd: () => void }) { const [page, setPage] = useState(""); return <PageFrame kicker="CADERNO PAUTADO" title="Pense no papel." description="Uma folha pautada para transformar aprendizado em memória e decisão." onBack={onBack} action={<Button className="lime-button page-action" onClick={onAdd}><Plus size={16} /> Nova página</Button>}><div className="notebook-wrap"><div className="notebook-tools"><span>caneta</span><span>lápis</span><span>borracha</span><Button size="sm" variant="outline" onClick={onAdd}>Salvar página</Button></div><textarea className="lined-paper" value={page} onChange={e => setPage(e.target.value)} placeholder="Escreva aqui o que você aprendeu, decidiu ou precisa lembrar..." /></div><div className="record-table note-list">{records.map(note => <div className="record-line" key={note.id}><div><strong>{note.title}</strong><small>{note.description}</small></div></div>)}</div></PageFrame>; }
+function Performance({ tasks, records, onBack }: { tasks: Task[]; records: FirebaseModuleRecord[]; onBack: () => void }) { const done = tasks.filter(t => t.done).length; const execution = tasks.length ? Math.round(done / tasks.length * 100) : 0; return <PageFrame kicker="DESEMPENHO REAL" title="Acompanhe a trajetória." description="Nenhuma pontuação é inventada: este painel começa a mostrar dados conforme você executa e registra." onBack={onBack}><div className="performance-grid"><div className="performance-card"><span>Execução das tarefas</span><strong>{execution}%</strong><small>{done} de {tasks.length} concluídas</small></div><div className="performance-card"><span>Registros financeiros</span><strong>{records.filter(r => r.module === "Finanças").length}</strong><small>lançamentos cadastrados</small></div><div className="performance-card"><span>Conhecimento acumulado</span><strong>{records.filter(r => ["Estudos", "Leitura", "Caderno"].includes(r.module)).length}</strong><small>estudos, livros e notas</small></div></div></PageFrame>; }
 
-function ModuleView({ active, records, onBack, onAdd }: { active: Module; records: FirebaseModuleRecord[]; onBack: () => void; onAdd: () => void }) { const content: Record<string, { kicker: string; title: string; body: string; icon: any; stats: [string, string][] }> = { Agenda: { kicker: "VISÃO DE TEMPO", title: "Sua semana, sem surpresas.", body: "Organize compromissos e blocos de foco por contexto. O importante vem primeiro.", icon: CalendarDays, stats: [["Hoje", "0 ações"], ["Amanhã", "0 ações"], ["Esta semana", "0 ações"]] }, Finanças: { kicker: "CENTRO FINANCEIRO", title: "Dinheiro precisa de direção.", body: "Acompanhe entradas, saídas, dívidas e o patrimônio que está sendo construído.", icon: WalletCards, stats: [["Saldo do mês", "Não informado"], ["Dívidas abertas", "Não informado"], ["Patrimônio", "Não informado"]] }, Estudos: { kicker: "CAPITAL DE HABILIDADES", title: "Aprender para multiplicar.", body: "Trilhas curtas para marketing, comunicação, liderança e posicionamento.", icon: Brain, stats: [["Horas no mês", "0h"], ["Trilhas ativas", "0"], ["Consistência", "—"]] }, Leitura: { kicker: "BIBLIOTECA", title: "Conhecimento que vira ação.", body: "Seus livros, páginas salvas e aprendizados em um único lugar.", icon: BookOpen, stats: [["Em andamento", "0 livros"], ["Páginas lidas", "0"], ["Notas salvas", "0"]] }, Caderno: { kicker: "ESPAÇO DE PENSAMENTO", title: "Escreva para enxergar.", body: "Um caderno digital para registrar aprendizados, decisões e ideias importantes.", icon: FileText, stats: [["Páginas", "0"], ["Notas este mês", "0"], ["Última escrita", "—"]] }, Desempenho: { kicker: "PAINEL DE EVOLUÇÃO", title: "O que é medido, melhora.", body: "Veja a trajetória completa: execução, foco, dinheiro e construção de habilidades.", icon: Activity, stats: [["Score geral", "—"], ["Dias consistentes", "0"], ["Evolução mensal", "—"]] } }; const item = content[active]; const Icon = item.icon; const moduleRecords = records.filter(record => record.module === active); const visibleStats = item.stats.map(([label, value], index) => index === 0 ? [label, String(moduleRecords.length)] as [string, string] : [label, value] as [string, string]); return <div className="module-view"><button className="back-link" onClick={onBack}>← voltar para hoje</button><div className="module-hero"><div className="module-icon"><Icon size={28} /></div><span className="section-kicker">{item.kicker}</span><h1>{item.title}</h1><p>{item.body}</p></div><div className="module-stats">{visibleStats.map(([label, value]) => <div className="module-stat" key={label}><span>{label}</span><strong>{value}</strong></div>)}</div><div className="coming-panel"><div><span className="section-kicker">{active === "Desempenho" ? "PAINEL AUTOMÁTICO" : "REGISTRO REAL"}</span><h2>{active === "Desempenho" ? "Este painel será calculado por seus registros." : "Adicione seu primeiro registro."}</h2><p>{active === "Desempenho" ? "O desempenho não deve receber números inventados: ele será formado pela execução das suas tarefas e pelos dados dos outros módulos." : "Este registro será salvo na coleção própria do módulo, separado das suas tarefas diárias."}</p></div>{active !== "Desempenho" && <Button className="lime-button" onClick={onAdd}><Plus size={16} /> Adicionar registro de {active}</Button>}</div></div>; }
+function RecordModal({ module, uid, onClose, onSaved, onError }: { module: Module; uid: string; onClose: () => void; onSaved: () => void; onError: (message: string) => void }) { const fileRef = useRef<HTMLInputElement>(null); const [title, setTitle] = useState(""); const [description, setDescription] = useState(""); const [date, setDate] = useState(isoToday); const [amount, setAmount] = useState(""); const [kind, setKind] = useState<"income" | "expense" | "debt">("expense"); const [category, setCategory] = useState(""); const [busy, setBusy] = useState(false); const isBook = module === "Leitura"; const isFinance = module === "Finanças";
+  const save = async () => { setBusy(true); try { if (isBook) { const file = fileRef.current?.files?.[0]; if (!file) throw new Error("Escolha um arquivo PDF antes de salvar."); const url = await uploadBookPdf(uid, file); await createModuleRecord(uid, { module, type: "book", title: title || file.name, fileUrl: url, fileName: file.name, currentPage: 1, totalPages: 0 }); } else { await createModuleRecord(uid, { module: module as "Agenda" | "Finanças" | "Estudos" | "Caderno", type: module === "Agenda" ? "event" : module === "Finanças" ? "finance" : module === "Caderno" ? "note" : "study", title: title.trim(), description: description.trim(), date, amount: isFinance ? Number(amount.replace(",", ".")) : undefined, kind: isFinance ? kind : undefined, category: isFinance ? category : undefined }); } onSaved(); } catch (e: any) { onError(e?.message ?? "Não foi possível salvar."); } finally { setBusy(false); } };
+  return <div className="modal-backdrop" onClick={onClose}><div className="modal" onClick={e => e.stopPropagation()}><div className="modal-title"><div><span className="section-kicker">NOVO REGISTRO · {module.toUpperCase()}</span><h2>{isBook ? "Enviar livro PDF" : module === "Agenda" ? "Adicionar compromisso" : module === "Finanças" ? "Novo lançamento" : module === "Caderno" ? "Nova página" : "Novo estudo"}</h2></div><button onClick={onClose}><X size={19} /></button></div>{isBook ? <><input value={title} onChange={e => setTitle(e.target.value)} placeholder="Título do livro (opcional)" /><input ref={fileRef} type="file" accept="application/pdf" /></> : <><input autoFocus value={title} onChange={e => setTitle(e.target.value)} placeholder={module === "Agenda" ? "Ex.: reunião com cliente" : module === "Caderno" ? "Título da página" : "Título do registro"} />{module === "Caderno" ? <textarea className="record-textarea" value={description} onChange={e => setDescription(e.target.value)} placeholder="Escreva seu aprendizado..." /> : <textarea className="record-textarea" value={description} onChange={e => setDescription(e.target.value)} placeholder="Descrição ou observação (opcional)" />}<input type="date" value={date} onChange={e => setDate(e.target.value)} />{isFinance && <><div className="record-row"><select value={kind} onChange={e => setKind(e.target.value as typeof kind)}><option value="expense">Despesa</option><option value="income">Receita</option><option value="debt">Dívida</option></select><input type="number" min="0" step="0.01" value={amount} onChange={e => setAmount(e.target.value)} placeholder="Valor" /></div><input value={category} onChange={e => setCategory(e.target.value)} placeholder="Categoria: casa, Serasa, água, luz..." /></>}</>}<div className="modal-actions"><Button variant="outline" onClick={onClose}>Cancelar</Button><Button className="lime-button" disabled={busy || (!isBook && !title.trim())} onClick={save}>{busy ? "Salvando…" : "Salvar registro"}</Button></div></div></div>;
+}
+
+function Stat({ label, value, note, icon: Icon }: { label: string; value: string; note: string; icon: any }) { return <div className="stat-card"><div className="stat-top"><span>{label}</span><Icon size={17} /></div><strong>{value}</strong><small>{note}</small></div>; }
+function PriorityBadge({ priority }: { priority: Priority }) { return <span className={cn("priority-badge", priority === "Urgente" && "priority-urgent")}>{priority}</span>; }
+function TaskRow({ task, onToggle }: { task: Task; onToggle: (id: string) => void }) { return <div className={cn("task-row", task.done && "done")}><button className="task-check" onClick={() => onToggle(task.id)}>{task.done && <Check size={14} />}</button><div className="task-main"><strong>{task.title}</strong><div><span>{task.area}</span><span>·</span><span>{task.time}</span></div></div><PriorityBadge priority={task.priority} /></div>; }
+function Empty({ text }: { text: string }) { return <div className="empty-panel"><FileText size={20} /><p>{text}</p></div>; }
+function LoginScreen({ error, onError }: { error: string; onError: (message: string) => void }) { const [email, setEmail] = useState(""); const [password, setPassword] = useState(""); const [register, setRegister] = useState(false); const [busy, setBusy] = useState(false); const submit = async () => { setBusy(true); try { if (register) await registerWithEmail(email, password); else await loginWithEmail(email, password); } catch (e: any) { onError(e?.message ?? "Não foi possível entrar."); } finally { setBusy(false); } }; return <div className="auth-shell"><div className="auth-card"><div className="brand auth-brand"><div className="brand-mark">m<span>·</span></div><div><div className="brand-name">milionários</div><div className="brand-sub">sistema de execução</div></div></div><span className="section-kicker">SEU ESPAÇO PESSOAL</span><h1>{register ? "Crie seu plano." : "Volte para o seu plano."}</h1><p>Seus dados ficam separados na sua própria conta.</p><div className="auth-fields"><input type="email" placeholder="seu@email.com" value={email} onChange={e => setEmail(e.target.value)} /><input type="password" placeholder="senha" value={password} onChange={e => setPassword(e.target.value)} /></div>{error && <div className="auth-error">{error}</div>}<Button className="lime-button auth-submit" disabled={busy} onClick={submit}>{busy ? "Aguarde…" : register ? "Criar conta" : "Entrar"}</Button><Button variant="outline" className="google-button" onClick={() => loginWithGoogle().catch(e => onError(e?.message ?? "Falha no Google."))}>Continuar com Google</Button><button className="auth-switch" onClick={() => { setRegister(!register); onError(""); }}>{register ? "Já tenho uma conta" : "Criar uma conta"}</button></div></div>; }
