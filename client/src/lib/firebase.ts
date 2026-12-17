@@ -24,7 +24,6 @@ import {
   updateDoc,
   type Unsubscribe,
 } from "firebase/firestore";
-import { getDownloadURL, getStorage, ref, uploadBytes } from "firebase/storage";
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY ?? "AIzaSyCteJ1h1iLR-OmenBOtPjn4zdmkQRQKdyU",
@@ -38,7 +37,6 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 export const db = getFirestore(app);
-export const storage = getStorage(app);
 
 setPersistence(auth, browserLocalPersistence).catch(() => undefined);
 
@@ -63,6 +61,7 @@ export type ModuleRecord = {
   category?: string;
   kind?: "income" | "expense" | "debt";
   fileUrl?: string;
+  fileData?: string;
   fileName?: string;
   currentPage?: number;
   totalPages?: number;
@@ -123,10 +122,16 @@ export async function createModuleRecord(uid: string, record: ModuleRecord) {
 
 export async function uploadBookPdf(uid: string, file: File) {
   if (file.type !== "application/pdf") throw new Error("Selecione um arquivo PDF.");
-  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "-");
-  const fileRef = ref(storage, `users/${uid}/books/${Date.now()}-${safeName}`);
-  await uploadBytes(fileRef, file, { contentType: "application/pdf" });
-  return getDownloadURL(fileRef);
+  const safeLimit = 700 * 1024;
+  if (file.size > safeLimit) {
+    throw new Error("Este PDF é maior que 700 KB. Para salvar como Base64 no Firestore, use um arquivo menor.");
+  }
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("Não foi possível converter o PDF para Base64."));
+    reader.readAsDataURL(file);
+  });
 }
 
 export function observeModuleRecords(uid: string, callback: (records: FirebaseModuleRecord[]) => void, onError?: (error: Error) => void): Unsubscribe {
