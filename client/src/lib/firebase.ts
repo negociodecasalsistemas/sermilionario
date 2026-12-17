@@ -66,6 +66,8 @@ export type ModuleRecord = {
   fileName?: string;
   currentPage?: number;
   totalPages?: number;
+  markedPages?: number[];
+  readingNote?: string;
 };
 
 export type FirebaseModuleRecord = ModuleRecord & { id: string };
@@ -119,6 +121,10 @@ export async function createModuleRecord(uid: string, record: ModuleRecord) {
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
+}
+
+export async function updateModuleRecord(uid: string, recordId: string, data: Partial<ModuleRecord>) {
+  return updateDoc(doc(db, "users", uid, "records", recordId), { ...data, updatedAt: serverTimestamp() });
 }
 
 export async function uploadBookPdf(uid: string, file: File) {
