@@ -33,7 +33,11 @@ firebase deploy --only firestore:rules,firestore:indexes
 
 Se o comando `firebase use sermilionario` pedir configuração, escolha o projeto `sermilionario` na lista.
 
-As regras garantem que um usuário só leia e altere documentos dentro de `users/{uid}`. As tarefas ficam em `users/{uid}/tasks`.
+As regras garantem que um usuário só leia e altere documentos dentro de `users/{uid}`. As tarefas ficam em `users/{uid}/tasks` e os registros de módulos, incluindo PDFs em Base64, ficam em `users/{uid}/records`.
+
+### PDFs em Base64 fragmentado
+
+O sistema não usa Firebase Storage. PDFs são convertidos para Base64 e divididos automaticamente em documentos menores dentro de `users/{uid}/records/{bookId}/chunks`. Na biblioteca, as partes são recompostas e exibidas como um único livro. O limite prático configurado é de 50 MB por PDF, porque arquivos muito grandes consomem rapidamente a cota gratuita de leituras e gravações do Firestore.
 
 ## 3. Publicar na Vercel
 
