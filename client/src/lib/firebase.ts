@@ -17,6 +17,7 @@ import {
   deleteDoc,
   doc,
   getFirestore,
+  getDocs,
   onSnapshot,
   orderBy,
   query,
@@ -122,16 +123,45 @@ export async function createModuleRecord(uid: string, record: ModuleRecord) {
 
 export async function uploadBookPdf(uid: string, file: File) {
   if (file.type !== "application/pdf") throw new Error("Selecione um arquivo PDF.");
-  const safeLimit = 700 * 1024;
-  if (file.size > safeLimit) {
-    throw new Error("Este PDF é maior que 700 KB. Para salvar como Base64 no Firestore, use um arquivo menor.");
-  }
+  const maxFileSize = 50 * 1024 * 1024;
+  if (file.size > maxFileSize) throw new Error("Este PDF ultrapassa 50 MB, limite seguro para o Firestore gratuito.");
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
     reader.onerror = () => reject(new Error("Não foi possível converter o PDF para Base64."));
     reader.readAsDataURL(file);
   });
+}
+
+export async function saveBookPdf(uid: string, file: File, title: string) {
+  const dataUrl = await uploadBookPdf(uid, file);
+  const recordRef = await addDoc(collection(db, "users", uid, "records"), {
+    module: "Leitura",
+    type: "book",
+    title: title || file.name,
+    fileName: file.name,
+    chunked: true,
+    currentPage: 1,
+    totalPages: 0,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  const chunkSize = 600 * 1024;
+  const chunks = Math.ceil(dataUrl.length / chunkSize);
+  for (let index = 0; index < chunks; index += 1) {
+    await addDoc(collection(db, "users", uid, "records", recordRef.id, "chunks"), {
+      index,
+      data: dataUrl.slice(index * chunkSize, (index + 1) * chunkSize),
+      createdAt: serverTimestamp(),
+    });
+  }
+  await updateDoc(recordRef, { chunkCount: chunks, updatedAt: serverTimestamp() });
+  return recordRef.id;
+}
+
+export async function readBookPdf(uid: string, bookId: string) {
+  const chunksSnapshot = await getDocs(query(collection(db, "users", uid, "records", bookId, "chunks"), orderBy("index", "asc")));
+  return chunksSnapshot.docs.map(item => String(item.data().data ?? "")).join("");
 }
 
 export function observeModuleRecords(uid: string, callback: (records: FirebaseModuleRecord[]) => void, onError?: (error: Error) => void): Unsubscribe {
