@@ -18,6 +18,7 @@ import {
   doc,
   getFirestore,
   getDocs,
+  writeBatch,
   onSnapshot,
   orderBy,
   query,
@@ -125,6 +126,14 @@ export async function createModuleRecord(uid: string, record: ModuleRecord) {
 
 export async function updateModuleRecord(uid: string, recordId: string, data: Partial<ModuleRecord>) {
   return updateDoc(doc(db, "users", uid, "records", recordId), { ...data, updatedAt: serverTimestamp() });
+}
+
+export async function deleteModuleRecord(uid: string, recordId: string) {
+  const chunks = await getDocs(collection(db, "users", uid, "records", recordId, "chunks"));
+  const batch = writeBatch(db);
+  chunks.docs.forEach(chunk => batch.delete(chunk.ref));
+  batch.delete(doc(db, "users", uid, "records", recordId));
+  await batch.commit();
 }
 
 export async function uploadBookPdf(uid: string, file: File) {
